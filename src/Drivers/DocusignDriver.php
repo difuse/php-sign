@@ -93,6 +93,10 @@ class DocusignDriver implements DriverInterface, SupportsSigningUrl, SupportsCer
     // place the signing date after its caption
     const CAPTION_CHAR_WIDTH = 4.5;
 
+    // Docusign draws a date signed tab 2 points higher than a text tab given
+    // the same yPosition: lowering the date puts it on the caption's baseline
+    const DATE_SIGNED_BASELINE_SHIFT = 2;
+
     const TOKEN_LIFETIME_SECONDS = 3600;
     const TOKEN_RENEWAL_MARGIN_SECONDS = 300;
     const ACCOUNT_CACHE_SECONDS = 86400;
@@ -616,13 +620,13 @@ class DocusignDriver implements DriverInterface, SupportsSigningUrl, SupportsCer
                 'tabLabel' => $label,
             ];
 
-            $dateTop = (string) ($top + self::SIGNATURE_STAMP_HEIGHT);
+            $dateTop = $top + self::SIGNATURE_STAMP_HEIGHT;
             $dateX = $x;
 
             if($caption !== ''){
                 $captionWidth = (int) ceil(mb_strlen($caption) * self::CAPTION_CHAR_WIDTH);
                 $textTabs[] = $position + [
-                    'yPosition' => $dateTop,
+                    'yPosition' => (string) $dateTop,
                     'tabLabel' => $label.' date caption',
                     'value' => $caption,
                     'locked' => 'true',
@@ -636,7 +640,7 @@ class DocusignDriver implements DriverInterface, SupportsSigningUrl, SupportsCer
 
             $dateSignedTabs[] = array_merge($position, [
                 'xPosition' => (string) $dateX,
-                'yPosition' => $dateTop,
+                'yPosition' => (string) ($dateTop + self::DATE_SIGNED_BASELINE_SHIFT),
                 'tabLabel' => $label.' date',
                 'font' => 'helvetica',
                 'fontSize' => 'size8',

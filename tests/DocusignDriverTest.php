@@ -158,18 +158,19 @@ class DocusignDriverTest extends TestCase
         $this->assertSame('581', $coSubscriber['tabs']['signHereTabs'][0]['yPosition']);
 
         // Without a caption, the signing date alone sits 36 points below the
-        // top of the signature, at the left edge of the zone
+        // top of the signature, plus the 2-point baseline shift, at the left
+        // edge of the zone
         $this->assertSame([[
             'documentId' => '1',
             'pageNumber' => '2',
             'xPosition' => '100',
-            'yPosition' => '629',
+            'yPosition' => '631',
             'tabLabel' => 'Souscripteur date',
             'font' => 'helvetica',
             'fontSize' => 'size8',
         ]], $main['tabs']['dateSignedTabs']);
         $this->assertSame('300', $coSubscriber['tabs']['dateSignedTabs'][0]['xPosition']);
-        $this->assertSame('617', $coSubscriber['tabs']['dateSignedTabs'][0]['yPosition']);
+        $this->assertSame('619', $coSubscriber['tabs']['dateSignedTabs'][0]['yPosition']);
 
         $notification = $envelope['eventNotification'];
         $this->assertSame('https://wime.test/webhook/docusign', $notification['url']);
@@ -235,8 +236,10 @@ class DocusignDriverTest extends TestCase
             'width' => '36',
         ], $main['tabs']['textTabs'][1]);
         $this->assertSame('Souscripteur mention', $main['tabs']['textTabs'][0]['tabLabel']);
+        // Docusign draws the date 2 points higher than the caption: placed 2
+        // points lower, both share one baseline
         $this->assertSame('136', $main['tabs']['dateSignedTabs'][0]['xPosition']);
-        $this->assertSame('629', $main['tabs']['dateSignedTabs'][0]['yPosition']);
+        $this->assertSame('631', $main['tabs']['dateSignedTabs'][0]['yPosition']);
 
         $this->assertSame('Signé le', $coSubscriber['tabs']['textTabs'][0]['value']);
         $this->assertSame('300', $coSubscriber['tabs']['textTabs'][0]['xPosition']);
