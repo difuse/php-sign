@@ -157,6 +157,20 @@ class DocusignDriverTest extends TestCase
         $this->assertSame('300', $coSubscriber['tabs']['signHereTabs'][0]['xPosition']);
         $this->assertSame('581', $coSubscriber['tabs']['signHereTabs'][0]['yPosition']);
 
+        // Without a caption, the signing date alone sits 36 points below the
+        // top of the signature, at the left edge of the zone
+        $this->assertSame([[
+            'documentId' => '1',
+            'pageNumber' => '2',
+            'xPosition' => '100',
+            'yPosition' => '629',
+            'tabLabel' => 'Souscripteur date',
+            'font' => 'helvetica',
+            'fontSize' => 'size8',
+        ]], $main['tabs']['dateSignedTabs']);
+        $this->assertSame('300', $coSubscriber['tabs']['dateSignedTabs'][0]['xPosition']);
+        $this->assertSame('617', $coSubscriber['tabs']['dateSignedTabs'][0]['yPosition']);
+
         $notification = $envelope['eventNotification'];
         $this->assertSame('https://wime.test/webhook/docusign', $notification['url']);
         $this->assertSame('true', $notification['includeHMAC']);
@@ -192,6 +206,42 @@ class DocusignDriverTest extends TestCase
 
         $signers = json_decode((string) $this->request(2)->getBody(), true)['recipients']['signers'];
         $this->assertSame(['1', '1'], array_column($signers, 'routingOrder'));
+    }
+
+    public function testWritesTheCaptionBeforeTheSigningDateOfEachSignature(): void
+    {
+        $driver = $this->driver([
+            ...$this->authResponses(),
+            $this->json(['envelopeId' => 'ENV-1'], 201),
+            $this->json($this->envelope('sent', [$this->recipient(1, 'sent'), $this->recipient(2, 'created')])),
+        ], ['phone_workflow_id' => 'WF-PHONE', 'signed_date_caption' => 'Signé le']);
+
+        $driver->createTransaction($this->scenario());
+
+        [$main, $coSubscriber] = json_decode((string) $this->request(2)->getBody(), true)['recipients']['signers'];
+
+        // "Signé le" is 8 characters of 4.5 points: 36 points wide
+        $this->assertSame([
+            'documentId' => '1',
+            'pageNumber' => '2',
+            'xPosition' => '100',
+            'yPosition' => '629',
+            'tabLabel' => 'Souscripteur date caption',
+            'value' => 'Signé le',
+            'locked' => 'true',
+            'required' => 'false',
+            'font' => 'helvetica',
+            'fontSize' => 'size8',
+            'width' => '36',
+        ], $main['tabs']['textTabs'][1]);
+        $this->assertSame('Souscripteur mention', $main['tabs']['textTabs'][0]['tabLabel']);
+        $this->assertSame('136', $main['tabs']['dateSignedTabs'][0]['xPosition']);
+        $this->assertSame('629', $main['tabs']['dateSignedTabs'][0]['yPosition']);
+
+        $this->assertSame('Signé le', $coSubscriber['tabs']['textTabs'][0]['value']);
+        $this->assertSame('300', $coSubscriber['tabs']['textTabs'][0]['xPosition']);
+        $this->assertSame('617', $coSubscriber['tabs']['textTabs'][0]['yPosition']);
+        $this->assertSame('336', $coSubscriber['tabs']['dateSignedTabs'][0]['xPosition']);
     }
 
     public function testLeavesOutAReturnUrlTooLongForACustomField(): void

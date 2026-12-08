@@ -50,6 +50,8 @@ use Psr\SimpleCache\CacheInterface;
  * - phone_region: region of phone numbers written without country code, "FR" by default
  * - page_height: page height in PDF points, A4 (841) by default
  * - expiration_days: 14 by default
+ * - signed_date_caption: optional, text written before the signing date under
+ *   each signature ("Signed on"), the date alone otherwise
  * - view_authentication_method: how the application identified the signer before
  *   opening the signing page, printed on the certificate, "Email" by default
  */
@@ -82,6 +84,14 @@ class DocusignDriver implements DriverInterface, SupportsSigningUrl, SupportsCer
 
     // Height of the mention line written above the signature, in points
     const MENTION_LINE_HEIGHT = 12;
+
+    // Height of the "Docusigned by" frame at scale 1, in points: the signing
+    // date line goes right below it
+    const SIGNATURE_STAMP_HEIGHT = 36;
+
+    // Average width of a Helvetica character at size 8, in points, used to
+    // place the signing date after its caption
+    const CAPTION_CHAR_WIDTH = 4.5;
 
     const TOKEN_LIFETIME_SECONDS = 3600;
     const TOKEN_RENEWAL_MARGIN_SECONDS = 300;
@@ -567,6 +577,8 @@ class DocusignDriver implements DriverInterface, SupportsSigningUrl, SupportsCer
     {
         $signHereTabs = [];
         $textTabs = [];
+        $dateSignedTabs = [];
+        $caption = (string) $this->option('signed_date_caption');
 
         foreach($scenario->getSignatures() ?? [] as $signature){
 
@@ -603,9 +615,35 @@ class DocusignDriver implements DriverInterface, SupportsSigningUrl, SupportsCer
                 'yPosition' => (string) $top,
                 'tabLabel' => $label,
             ];
+
+            $dateTop = (string) ($top + self::SIGNATURE_STAMP_HEIGHT);
+            $dateX = $x;
+
+            if($caption !== ''){
+                $captionWidth = (int) ceil(mb_strlen($caption) * self::CAPTION_CHAR_WIDTH);
+                $textTabs[] = $position + [
+                    'yPosition' => $dateTop,
+                    'tabLabel' => $label.' date caption',
+                    'value' => $caption,
+                    'locked' => 'true',
+                    'required' => 'false',
+                    'font' => 'helvetica',
+                    'fontSize' => 'size8',
+                    'width' => (string) $captionWidth,
+                ];
+                $dateX += $captionWidth;
+            }
+
+            $dateSignedTabs[] = array_merge($position, [
+                'xPosition' => (string) $dateX,
+                'yPosition' => $dateTop,
+                'tabLabel' => $label.' date',
+                'font' => 'helvetica',
+                'fontSize' => 'size8',
+            ]);
         }
 
-        $tabs = ['signHereTabs' => $signHereTabs];
+        $tabs = ['signHereTabs' => $signHereTabs, 'dateSignedTabs' => $dateSignedTabs];
 
         if(!empty($textTabs)){
             $tabs['textTabs'] = $textTabs;
