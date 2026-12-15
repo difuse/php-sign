@@ -46,6 +46,9 @@ use Psr\SimpleCache\CacheInterface;
  * - redirect_uri: optional, a redirect URI of the integration key, used to build the consent URL
  * - cache: optional PSR-16 cache for the access token, the account and the phone workflow
  * - client: optional Guzzle client
+ * - signer_authentication: "phone_at_access" (default) asks a code sent to the
+ *   signer's phone before opening the envelope, "sms_at_signing" signs with the
+ *   EU Advanced signature type, which asks a code sent by SMS when signing
  * - phone_workflow_id: optional, read from the account otherwise
  * - phone_region: region of phone numbers written without country code, "FR" by default
  * - page_height: page height in PDF points, A4 (841) by default
@@ -60,6 +63,15 @@ class DocusignDriver implements DriverInterface, SupportsSigningUrl, SupportsCer
     const DEFAULT_PAGE_HEIGHT = 841;
 
     const PHONE_AUTHENTICATION_WORKFLOW = 'Phone Authentication';
+
+    const PHONE_AT_ACCESS = 'phone_at_access';
+
+    const SMS_AT_SIGNING = 'sms_at_signing';
+
+    const EU_ADVANCED_SIGNATURE_PROVIDER = 'UniversalSignaturePen_OpenTrust_Hash_TSP';
+
+    // Docusign refuses these characters in the name of an EU Advanced signer
+    const FORBIDDEN_NAME_CHARACTERS = ['^', ':', '\\', '@', ',', '+', '<', '>'];
 
     const WEBHOOK_EVENTS = [
         'envelope-sent',
@@ -160,6 +172,11 @@ class DocusignDriver implements DriverInterface, SupportsSigningUrl, SupportsCer
         $cache = $config['cache'] ?? null;
         if(!is_null($cache) && !$cache instanceof CacheInterface){
             throw new ValidationException('Docusign config parameter "cache" must be a PSR-16 cache');
+        }
+
+        $authentication = $config['signer_authentication'] ?? null;
+        if(!in_array($authentication, [null, '', self::PHONE_AT_ACCESS, self::SMS_AT_SIGNING], true)){
+            throw new ValidationException('Docusign config parameter "signer_authentication" must be "'.self::PHONE_AT_ACCESS.'" or "'.self::SMS_AT_SIGNING.'"');
         }
 
         $this->config = $config;
@@ -547,27 +564,55 @@ class DocusignDriver implements DriverInterface, SupportsSigningUrl, SupportsCer
             'recipientId' => $signerId,
             'routingOrder' => (string) ($sequential ? $index + 1 : 1),
             'clientUserId' => $signerId,
-            'name' => mb_substr(trim($signer->getFirstname().' '.$signer->getLastname()), 0, 100),
+            'name' => $this->recipientName($signer),
             'email' => $signer->getEmail(),
             'customFields' => [
                 mb_substr(self::FIRSTNAME_FIELD.$signer->getFirstname(), 0, 100),
                 mb_substr(self::LASTNAME_FIELD.$signer->getLastname(), 0, 100),
             ],
+            ...$this->signerAuthentication($this->phoneNumber($signer->getPhone(), $signerId)),
+            'emailNotification' => [
+                'emailSubject' => $subject,
+                'supportedLanguage' => $scenario->getLang(),
+            ],
+            'tabs' => $this->tabs($scenario, $signer->getId()),
+        ];
+    }
+
+    protected function recipientName(Signer $signer): string
+    {
+        $name = str_replace(self::FORBIDDEN_NAME_CHARACTERS, ' ', $signer->getFirstname().' '.$signer->getLastname());
+
+        return mb_substr(trim((string) preg_replace('/\s+/u', ' ', $name)), 0, 100);
+    }
+
+    /**
+     * @param  array{countryCode: string, number: string}  $phone
+     */
+    protected function signerAuthentication(array $phone): array
+    {
+        if($this->option('signer_authentication') === self::SMS_AT_SIGNING){
+            return [
+                'recipientSignatureProviders' => [
+                    [
+                        'signatureProviderName' => self::EU_ADVANCED_SIGNATURE_PROVIDER,
+                        'signatureProviderOptions' => ['sms' => '+'.$phone['countryCode'].$phone['number']],
+                    ],
+                ],
+            ];
+        }
+
+        return [
             'identityVerification' => [
                 'workflowId' => $this->phoneWorkflowId(),
                 'inputOptions' => [
                     [
                         'name' => 'phone_number_list',
                         'valueType' => 'PhoneNumberList',
-                        'phoneNumberList' => [$this->phoneNumber($signer->getPhone(), $signerId)],
+                        'phoneNumberList' => [$phone],
                     ],
                 ],
             ],
-            'emailNotification' => [
-                'emailSubject' => $subject,
-                'supportedLanguage' => $scenario->getLang(),
-            ],
-            'tabs' => $this->tabs($scenario, $signer->getId()),
         ];
     }
 
@@ -817,6 +862,12 @@ class DocusignDriver implements DriverInterface, SupportsSigningUrl, SupportsCer
                 if(!empty($phone['countryCode']) && !empty($phone['number'])){
                     return '+'.$phone['countryCode'].$phone['number'];
                 }
+            }
+        }
+
+        foreach($recipient['recipientSignatureProviders'] ?? [] as $provider){
+            if(!empty($provider['signatureProviderOptions']['sms'])){
+                return (string) $provider['signatureProviderOptions']['sms'];
             }
         }
 

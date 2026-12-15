@@ -293,6 +293,72 @@ class DocusignDriverTest extends TestCase
         $driver->createTransaction($this->scenario());
     }
 
+    public function testAsksTheSmsCodeAtSigningWithTheEuAdvancedSignature(): void
+    {
+        $driver = $this->driver([
+            ...$this->authResponses(),
+            $this->json(['envelopeId' => 'ENV-1', 'status' => 'sent'], 201),
+            $this->json($this->envelope('sent', [$this->recipient(1, 'sent'), $this->recipient(2, 'created')])),
+        ], ['signer_authentication' => 'sms_at_signing']);
+
+        $driver->createTransaction($this->scenario());
+
+        $this->assertSame(self::API.'/envelopes', (string) $this->request(2)->getUri());
+        foreach($this->history as $entry){
+            $this->assertStringNotContainsString('identity_verification', (string) $entry['request']->getUri());
+        }
+
+        [$main, $coSubscriber] = json_decode((string) $this->request(2)->getBody(), true)['recipients']['signers'];
+        $this->assertArrayNotHasKey('identityVerification', $main);
+        $this->assertSame([[
+            'signatureProviderName' => 'UniversalSignaturePen_OpenTrust_Hash_TSP',
+            'signatureProviderOptions' => ['sms' => '+33612345678'],
+        ]], $main['recipientSignatureProviders']);
+        $this->assertSame('+33698765432', $coSubscriber['recipientSignatureProviders'][0]['signatureProviderOptions']['sms']);
+    }
+
+    public function testRefusesAnUnknownSignerAuthentication(): void
+    {
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('"signer_authentication"');
+
+        $this->driver([], ['signer_authentication' => 'sms']);
+    }
+
+    public function testLeavesOutOfTheNameTheCharactersDocusignRefuses(): void
+    {
+        $driver = $this->driver([
+            ...$this->authResponses(),
+            $this->json(['envelopeId' => 'ENV-1'], 201),
+            $this->json($this->envelope('sent', [$this->recipient(1, 'sent'), $this->recipient(2, 'sent')])),
+        ], ['signer_authentication' => 'sms_at_signing']);
+
+        $driver->createTransaction($this->scenario([
+            $this->signer(1, 'Jean, Pierre <JP>', '+33612345678'),
+            $this->signer(2, 'Marie', '+33698765432'),
+        ]));
+
+        $main = json_decode((string) $this->request(2)->getBody(), true)['recipients']['signers'][0];
+        $this->assertSame('Jean pierre jp DE LA TOUR', $main['name']);
+    }
+
+    public function testReadsThePhoneOfASignerAuthenticatedAtSigning(): void
+    {
+        $recipient = $this->recipient(1, 'sent');
+        unset($recipient['identityVerification']);
+        $recipient['recipientSignatureProviders'] = [[
+            'signatureProviderName' => 'UniversalSignaturePen_OpenTrust_Hash_TSP',
+            'signatureProviderOptions' => ['sms' => '+33612345678'],
+        ]];
+
+        $driver = $this->driver([
+            ...$this->authResponses(),
+            $this->json($this->envelope('sent', [$recipient])),
+        ]);
+
+        $this->assertSame('+33612345678', $driver->getTransaction('ENV-1')->getSigners()[0]->getPhone());
+    }
+
     public function testReadsACompletedEnvelopeInOneRequest(): void
     {
         $driver = $this->driver([
